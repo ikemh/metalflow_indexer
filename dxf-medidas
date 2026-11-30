@@ -1,0 +1,177 @@
+#!/usr/bin/env python3
+"""
+DXF → PNG com as medidas, para mostrar ao cliente (2026-11-30, pedido do Mario).
+
+Tira a dúvida "qual é o pequeno e qual é o grande?" sem conversa: a peça
+desenhada, deitada (lado maior na horizontal), com a cota de comprimento embaixo
+e a de largura do lado, em mm. Várias peças na mesma imagem ficam na MESMA
+escala, uma embaixo da outra, para a diferença de tamanho aparecer.
+
+As medidas são as da caixa envolvente, o mesmo critério do `dxf-dims` (é o que
+o tablet da fábrica e o viewer do Diosef mostravam). Unidade pelo $INSUNITS;
+sem unidade, mm.
+
+Uso:
+  dxf-medidas SAIDA.png ARQUIVO.dxf[=Rótulo] [ARQUIVO2.dxf[=Rótulo] ...] [--titulo "texto"]
+
+Ex.:
+  dxf-medidas /tmp/esp.png "ESPETINHO_2.DXF=Pequeno" "ESPETINHO_SIMPLES.DXF=Grande" --titulo "Inox 2 mm"
+
+Sai 0 com o PNG gravado; 1 argumentos; 2 arquivo não encontrado; 3 falha ao ler/desenhar.
+"""
+
+import math
+import os
+import sys
+
+import matplotlib
+
+matplotlib.use("Agg")
+import matplotlib.pyplot as plt  # noqa: E402
+
+import ezdxf  # noqa: E402
+from ezdxf import bbox  # noqa: E402
+from ezdxf.addons.drawing import Frontend, RenderContext  # noqa: E402
+from ezdxf.addons.drawing import config as draw_config  # noqa: E402
+from ezdxf.addons.drawing.matplotlib import MatplotlibBackend  # noqa: E402
+from ezdxf.math import Matrix44  # noqa: E402
+
+TO_MM = {1: 25.4, 2: 304.8, 5: 10.0, 6: 1000.0}
+COR_PECA = "#111111"
+COR_COTA = "#c0392b"
+LARGURA_PX = 1400
+
+
+def _layout(doc):
+    """Mesmo critério do dxf-thumb/dxf-dims: model space; se vazio, o maior paperspace."""
+    msp = doc.modelspace()
+    if len(msp) > 0:
+        return msp
+    best = None
+    for layout in doc.layouts:
+        if not layout.is_modelspace and (best is None or len(layout) > len(best)):
+            best = layout
+    return best or msp
+
+
+def mm(v: float) -> str:
+    return f"{v:.1f}".replace(".", ",") + " mm"
+
+
+def carregar(caminho: str):
+    """Lê, converte para mm, deita a peça (lado maior na horizontal) e encosta na origem."""
+    doc = ezdxf.readfile(caminho)
+    lay = _layout(doc)
+    fator = TO_MM.get(int(doc.header.get("$INSUNITS", 0) or 0), 1.0)
+    box = bbox.extents(lay, fast=False)
+    if not box.has_data:
+        raise ValueError("desenho vazio")
+    m = Matrix44.scale(fator, fator, 1)
+    if box.size.y > box.size.x:
+        m = m @ Matrix44.z_rotate(math.pi / 2)
+    for e in list(lay):
+        try:
+            e.transform(m)
+        except Exception:  # entidade sem transform (texto raro etc.): fica de fora do desenho
+            lay.delete_entity(e)
+    box = bbox.extents(lay, fast=False)
+    mv = Matrix44.translate(-box.extmin.x, -box.extmin.y, 0)
+    for e in lay:
+        e.transform(mv)
+    box = bbox.extents(lay, fast=False)
+    return doc, lay, box.size.x, box.size.y
+
+
+def cota_h(ax, x0, x1, y, texto, fs):
+    ax.annotate("", xy=(x0, y), xytext=(x1, y), arrowprops=dict(arrowstyle="<->", color=COR_COTA, lw=1.6))
+    ax.text((x0 + x1) / 2, y, texto, color=COR_COTA, fontsize=fs, ha="center", va="top",
+            fontweight="bold", bbox=dict(fc="white", ec="none", pad=1.5))
+
+
+def cota_v(ax, x, y0, y1, texto, fs):
+    ax.annotate("", xy=(x, y0), xytext=(x, y1), arrowprops=dict(arrowstyle="<->", color=COR_COTA, lw=1.6))
+    ax.text(x, (y0 + y1) / 2, " " + texto, color=COR_COTA, fontsize=fs, ha="left", va="center",
+            fontweight="bold", bbox=dict(fc="white", ec="none", pad=1.5))
+
+
+def main(argv) -> int:
+    titulo = ""
+    args = []
+    i = 0
+    while i < len(argv):
+        if argv[i] == "--titulo" and i + 1 < len(argv):
+            titulo = argv[i + 1]
+            i += 2
+            continue
+        args.append(argv[i])
+        i += 1
+    if len(args) < 2:
+        print(__doc__, file=sys.stderr)
+        return 1
+    saida, entradas = args[0], args[1:]
+
+    pecas = []
+    for ent in entradas:
+        caminho, _, rotulo = ent.partition("=")
+        if not os.path.isfile(caminho):
+            print(f"não encontrado: {caminho}", file=sys.stderr)
+            return 2
+        try:
+            doc, lay, w, h = carregar(caminho)
+        except Exception as e:  # noqa: BLE001
+            print(f"falha ao ler {caminho}: {e}", file=sys.stderr)
+            return 3
+        pecas.append({"doc": doc, "lay": lay, "w": w, "h": h,
+                      "rotulo": rotulo or os.path.splitext(os.path.basename(caminho))[0]})
+
+    # Um quadro só, peças uma embaixo da outra (deslocadas em y): mesma escala garantida
+    wmax = max(p["w"] for p in pecas)
+    unid = max(wmax, max(p["h"] for p in pecas))  # tamanho de referência para folgas
+    gap_cota = unid * 0.06       # da peça até a cota de comprimento
+    gap_titulo = unid * 0.07     # espaço do rótulo acima da peça
+    gap_peca = unid * 0.06       # entre uma peça e a próxima
+    y = 0.0
+    for p in pecas:
+        y -= gap_titulo + p["h"]
+        p["y"] = y  # base da peça
+        mv = Matrix44.translate(0, y, 0)
+        for e in p["lay"]:
+            e.transform(mv)
+        y -= gap_cota * 1.6 + gap_peca
+    ymin, ymax = y, 0.0
+    xmin, xmax = -unid * 0.03, wmax + unid * 0.22
+    larg_in = LARGURA_PX / 100
+    alt_in = larg_in * (ymax - ymin) / (xmax - xmin) + (0.5 if titulo else 0.1)
+    fig, ax = plt.subplots(figsize=(larg_in, max(1.8, alt_in)))
+    fs = 15
+    cfg = draw_config.Configuration(lineweight_scaling=1.6, min_lineweight=1.2)
+    for p in pecas:
+        Frontend(RenderContext(p["doc"]), MatplotlibBackend(ax), config=cfg).draw_layout(p["lay"], finalize=False)
+    for art in list(ax.collections) + list(ax.lines) + list(ax.patches):
+        try:
+            art.set_color(COR_PECA)
+        except Exception:  # noqa: BLE001
+            pass
+    for p in pecas:
+        y0 = p["y"]
+        ax.text(0, y0 + p["h"] + gap_titulo * 0.35, p["rotulo"], fontsize=fs + 2, fontweight="bold",
+                color=COR_PECA, ha="left", va="bottom")
+        cota_h(ax, 0, p["w"], y0 - gap_cota, mm(p["w"]), fs)
+        cota_v(ax, p["w"] + unid * 0.025, y0, y0 + p["h"], mm(p["h"]), fs)
+    ax.set_xlim(xmin, xmax)
+    ax.set_ylim(ymin, ymax)
+    ax.set_aspect("equal", adjustable="box")
+    ax.axis("off")
+    if titulo:
+        fig.suptitle(titulo, fontsize=fs + 3, fontweight="bold", x=0.02, ha="left")
+    fig.patch.set_facecolor("white")
+    tmp = saida + ".tmp.png"
+    fig.savefig(tmp, dpi=100, bbox_inches="tight", pad_inches=0.25, facecolor="white")
+    plt.close(fig)
+    os.replace(tmp, saida)
+    print(saida)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
