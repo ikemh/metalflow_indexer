@@ -51,6 +51,7 @@ const { createWatcher } = require("./lib/watcher");
 const { attachDims, withDimsVersion } = require("./lib/dims");
 const { startCutSendLoop } = require("./lib/cut-sends");
 const { startCutFileWatch } = require("./lib/cut-files");
+const { startAgentFolderLoop } = require("./lib/agent-folders");
 const {
   computeFolderSignature,
   makeFolderSignatureKey,
@@ -1372,6 +1373,8 @@ async function main() {
   startCutSendLoop({ readConfig, log: pushLog });
   // Pasta OK viva: onde está cada arquivo de corte; item separado vai para OK\HIST.
   startCutFileWatch({ readConfig, log: pushLog });
+  // Pasta de cliente do varejo pedida pelo agente do WhatsApp (só cria pasta nova, vazia).
+  startAgentFolderLoop({ readConfig, log: pushLog });
 }
 
 // ---------------------------------------------------------------------------

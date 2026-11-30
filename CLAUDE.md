@@ -25,6 +25,11 @@ Trabalho direto na `main`. Atualizar produção = commit + push aqui, depois
   subpastas (lá ficam cópias antigas). Vai para `/indexer/catalog/sync`, só no
   ciclo periódico. Quem lê o nome do arquivo e decide de que produto é o desenho
   é o ERP (`catalog-file-name.ts`), não o indexador.
+- **Pastas pedidas pelo agente do WhatsApp** (`lib/agent-folders.js`, 2026-11-30):
+  laço próprio como o do envio para corte; pega em `/indexer/agent-folders/claim`
+  e só cria pasta nova, vazia, no primeiro nível da raiz VAREJO (nunca
+  sobrescreve, nunca cria intermediária; nome igual já existente = JA_EXISTIA).
+  Quem decide nome e se cria é o ERP. `"agentFolders": false` no config desliga.
 - **Miniaturas** sobem por `/indexer/thumbs`; o id é o sha1 estável de
   `sourceType::pasta::caminho` (`CATALOGO::` para o catálogo).
 - Sync de pasta e ciclo completo passam pela mesma fila (`enqueueSync`): durante
