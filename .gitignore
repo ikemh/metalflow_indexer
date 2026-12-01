@@ -7,3 +7,6 @@ data/
 # Skills locais do Claude Code: a de acesso ao servidor traz IP e usuário,
 # e este repositório é público.
 .claude/
+
+# Orçamento (nesting_budget copiado + venv): instalado à mão no servidor, tem preço de chapa
+orcamento/
