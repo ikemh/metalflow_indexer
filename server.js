@@ -53,6 +53,7 @@ const { startCutSendLoop } = require("./lib/cut-sends");
 const { startCutFileWatch } = require("./lib/cut-files");
 const { startAgentFolderLoop } = require("./lib/agent-folders");
 const { startAgentQuoteLoop } = require("./lib/agent-quotes");
+const { startAgentFileLoop } = require("./lib/agent-files");
 const {
   computeFolderSignature,
   makeFolderSignatureKey,
@@ -1377,6 +1378,8 @@ async function main() {
   // Pasta de cliente do varejo pedida pelo agente do WhatsApp (só cria pasta nova, vazia).
   startAgentFolderLoop({ readConfig, log: pushLog });
   startAgentQuoteLoop({ readConfig, log: pushLog });
+  // Desenho que o cliente mandou pelo WhatsApp, gravado na pasta dele (nunca por cima de arquivo existente).
+  startAgentFileLoop({ readConfig, log: pushLog });
 }
 
 // ---------------------------------------------------------------------------
